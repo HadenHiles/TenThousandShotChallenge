@@ -4,6 +4,8 @@ import { onDocumentCreated, onDocumentUpdated, onDocumentDeleted, onDocumentWrit
 import { onObjectFinalized } from "firebase-functions/v2/storage";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions";
+import * as functionsV1 from "firebase-functions/v1";
+import { cleanupDeletedUser } from "./accountDeletion";
 import { defineSecret } from "firebase-functions/params";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { initializeApp, applicationDefault, getApps } from "firebase-admin/app";
@@ -34,6 +36,21 @@ if (getApps().length === 0) {
     initializeApp({ credential: applicationDefault(), storageBucket: 'ten-thousand-puck-challenge.appspot.com' });
 }
 const db = getFirestore();
+
+// Auth deletion triggers only exist in the v1 API. failurePolicy retries until
+// the (idempotent) cleanup succeeds; failures show up in the function's logs.
+export const cleanupDeletedAccount = functionsV1
+    .runWith({ failurePolicy: true, timeoutSeconds: 540, memory: "512MB" })
+    .auth.user()
+    .onDelete(async (user) => {
+        try {
+            await cleanupDeletedUser(db, admin.storage().bucket(), user.uid);
+            logger.log(`Account cleanup finished for ${user.uid}`);
+        } catch (err) {
+            logger.error(`Account cleanup failed for ${user.uid}, will retry:`, err);
+            throw err;
+        }
+    });
 
 async function reconcileIterationTotals(
     userId: string,
@@ -751,6 +768,8 @@ export const sessionUpdated = onDocumentUpdated({ document: "iterations/{userId}
 // Update the iteration timestamp for caching purposes any time a session is deleted
 export const sessionDeleted = onDocumentDeleted({ document: "iterations/{userId}/iterations/{iterationId}/sessions/{sessionId}" }, async (event) => {
     const context = event;
+    // Account cleanup deletes sessions; don't write stats back for a removed user.
+    if (!(await db.collection('users').doc(context.params.userId).get()).exists) return;
     // Update the iteration timestamp
     await db.collection(`iterations/${context.params.userId}/iterations`).doc(`${context.params.iterationId}`).update({ 'updated_at': new Date(Date.now()) }).catch((err) => {
         logger.log(`Error updating cache timestamp for iteration: ${context.params.iterationId}` + err);

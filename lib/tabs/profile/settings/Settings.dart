@@ -25,6 +25,7 @@ import 'package:tenthousandshotchallenge/services/firestore.dart';
 import 'package:tenthousandshotchallenge/theme/PreferencesStateNotifier.dart';
 import 'package:tenthousandshotchallenge/widgets/BasicTitle.dart';
 import 'package:tenthousandshotchallenge/widgets/AccountSwitcherSheet.dart';
+import 'package:tenthousandshotchallenge/services/AccountSwitcherService.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
@@ -1483,7 +1484,11 @@ class _ProfileSettingsState extends State<ProfileSettings> with WidgetsBindingOb
                                                     ),
                                                     TextButton(
                                                       onPressed: () {
-                                                        FirebaseAuth.instance.currentUser!.delete().then((_) {
+                                                        final user = FirebaseAuth.instance.currentUser!;
+                                                        user.delete().then((_) async {
+                                                          // Server data is cleaned up by the cleanupDeletedAccount function.
+                                                          await AccountSwitcherService.removeAccount(user.uid);
+                                                          if (!context.mounted) return;
                                                           context.pop();
                                                           context.push(AppRoutePaths.login);
 
